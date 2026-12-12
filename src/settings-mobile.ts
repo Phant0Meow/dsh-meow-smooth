@@ -1,7 +1,9 @@
 /**
  * meow-smooth — 手机端设置页改造模块（需求 16：窄屏设置面板可用化）。
  *
- * 零 dsh 本体改动，纯 client 侧：CSS 注入 + 事件委托 + 面板属性状态机。
+ * 零 dsh 本体改动，纯 client 侧：CSS 注入 + 事件委托 + 面板属性状态机 +
+ * 面板 grid 模板重排（0.2.x 起官方窄屏把设置页签横铺在顶部整行，只压 nav
+ * 宽度会得到一条残条，必须改模板，见 applyGrid）。
  * 只作用于窄屏（< 1024px，dsh 布局断点 SIDEBAR_AUTO_COLLAPSE）；桌面宽屏
  * 不注入属性、不拦截点击，官方原样。
  *
@@ -9,9 +11,9 @@
  *  1. 设置浮层全窗口显示（面板铺满 viewport，无上下左右空隙）。
  *  2. 左侧 sidebar 收成一竖列，宽度与 dsh 主界面边栏收起时一致（56px
  *     rail：36x36 控件 + 10px 侧边距），只显示图标。
- *  3. 右侧内容本就 flex:1 占满，无需改动。
- *  4. 点左侧边栏图标：不切换标签页，边栏宽度恢复（向右滑出动画），完整
- *     显示图标和文字标签。
+ *  3. 右侧内容本就占满，无需改动。
+ *  4. 点左侧边栏图标：不切换标签页，rail 展开成 168px 浮层（向右滑出，
+ *     覆盖在内容上，右侧内容不重排），完整显示图标和文字标签。
  *  5. 边栏完整状态下点边栏按钮：正常切换标签页。
  *  6. 边栏完整状态下点右侧空间（非交互元素）：不切换标签页，边栏收回
  *     细细的版本。
@@ -49,48 +51,10 @@ const SETTINGS_CSS = `
     border-radius: 0 !important;
     box-shadow: none !important;
   }
-  /* 2/4. 边栏宽度动画（收起/展开共用一条 transition，双向平滑）。 */
-  html:not([data-windows-titlebar]):not([data-platform="darwin"]) div[role="dialog"][${SETTINGS_ATTR}] > nav {
-    transition: width 220ms cubic-bezier(0.2, 0.8, 0.3, 1),
-                padding 220ms cubic-bezier(0.2, 0.8, 0.3, 1);
-  }
-  /* 标签的显示/隐藏动画：宽度与透明度联动（收起归零、展开滑出）。 */
-  html:not([data-windows-titlebar]):not([data-platform="darwin"]) div[role="dialog"][${SETTINGS_ATTR}] > nav > div > button > span {
-    transition: max-width 220ms cubic-bezier(0.2, 0.8, 0.3, 1),
-                opacity 150ms ease;
-  }
-  /* 初始落位不播动画：面板刚插入时属性后置（MutationObserver 微任务晚于
-     元素首帧样式）会让浏览器把"188px 原生态 → 收起态"也当过渡来播，
-     打开瞬间闪一下。noanim 标记在首帧压制 transition，下一帧由 JS 摘除。 */
-  html:not([data-windows-titlebar]):not([data-platform="darwin"]) div[role="dialog"][${SETTINGS_ATTR}][${NOANIM_ATTR}] > nav,
-  html:not([data-windows-titlebar]):not([data-platform="darwin"]) div[role="dialog"][${SETTINGS_ATTR}][${NOANIM_ATTR}] > nav > div > button > span {
-    transition: none;
-  }
-  /* 边栏右侧 1px 边线：引导用户识别"边栏 / 内容"两个区域。伪元素不占
-     布局宽度（border 会吃掉内容宽导致按钮 36px 溢出被压缩），随宽度
-     动画贴右缘移动。 */
-  html:not([data-windows-titlebar]):not([data-platform="darwin"]) div[role="dialog"][${SETTINGS_ATTR}] > nav {
-    position: relative;
-  }
-  html:not([data-windows-titlebar]):not([data-platform="darwin"]) div[role="dialog"][${SETTINGS_ATTR}] > nav::after {
-    content: '';
-    position: absolute;
-    top: 0;
-    right: 0;
-    bottom: 0;
-    width: 1px;
-    background: var(--dsw-alias-border-l2, rgba(0, 0, 0, 0.08));
-  }
-  /* 收起态（默认）：56px 图标竖列——与 dsh 主界面边栏收起宽度一致
-     （ui-sidebar rail：36x36 控件居中 + 10px 侧边距）。 */
-  html:not([data-windows-titlebar]):not([data-platform="darwin"]) div[role="dialog"][${SETTINGS_ATTR}="collapsed"] > nav {
-    width: 56px;
-    padding: 22px 10px 0;
-  }
-  /* 收起态标题：视觉隐藏但保留在无障碍树（dialog aria-labelledby 指向
-     它，display:none 会丢无障碍名）。DSH 0.2.x 将 navTitle 移至 dialog 直接子级，
-     匹配 > div:first-child 以免误裁 <nav> 内的导航页签列表。 */
-  html:not([data-windows-titlebar]):not([data-platform="darwin"]) div[role="dialog"][${SETTINGS_ATTR}="collapsed"] > div:first-child {
+  /* 2. 收起态标题「设置」让位给 rail：视觉隐藏但保留在无障碍树（dialog
+     aria-labelledby 指向它，display:none 会丢无障碍名）。两种状态都隐藏——
+     0.2.x 把 navTitle 移出 <nav> 成面板直接子级，留它会在左列顶出一条空带。 */
+  html:not([data-windows-titlebar]):not([data-platform="darwin"]) div[role="dialog"][${SETTINGS_ATTR}] > div:first-child {
     position: absolute;
     width: 1px;
     height: 1px;
@@ -100,30 +64,96 @@ const SETTINGS_CSS = `
     clip: rect(0 0 0 0);
     white-space: nowrap;
   }
+  /* 3. rail 本体永远脱离文档流（绝对定位）：网格第一列固定 56px 只是给它
+     让出位置，展开时它覆盖到内容上（168px 浮层），右侧内容不重排——手机屏
+     只有 375px 宽，让内容跟着挤会被压成竖排字（实测）。 */
+  html:not([data-windows-titlebar]):not([data-platform="darwin"]) div[role="dialog"][${SETTINGS_ATTR}] > nav {
+    position: absolute;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    z-index: 20;
+    width: 56px;
+    min-width: 0;
+    padding: 22px 10px 0;
+    overflow: hidden;
+    /* 面板底色（nav 自身透明）：浮层盖住内容时必须不透明，inherit 跟随面板。 */
+    background-color: inherit;
+    transition: width 220ms cubic-bezier(0.2, 0.8, 0.3, 1),
+                padding 220ms cubic-bezier(0.2, 0.8, 0.3, 1);
+  }
+  /* 4. 页签列表：官方窄屏是横排（flex-direction: row），这里改竖列。
+     官方给列表留的 padding 12px 16px 14px 是横排用的，竖列下清零。 */
+  html:not([data-windows-titlebar]):not([data-platform="darwin"]) div[role="dialog"][${SETTINGS_ATTR}] > nav > div {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    height: 100%;
+    padding: 0;
+    overflow: auto hidden;
+  }
+  /* 5. 页签按钮：竖列里不许再纵向拉伸（官方窄屏给的是 flex: 1 0 auto），
+     官方还给 navCell 设了 min-width: 108px（横排页签的宽度），收起态必须解开。 */
+  html:not([data-windows-titlebar]):not([data-platform="darwin"]) div[role="dialog"][${SETTINGS_ATTR}] > nav > div > button {
+    flex: 0 0 auto;
+    min-width: 0;
+  }
+  /* 6. 首帧落位不播动画：面板刚插入时属性后置会让浏览器把首次收窄也当过渡播。 */
+  html:not([data-windows-titlebar]):not([data-platform="darwin"]) div[role="dialog"][${SETTINGS_ATTR}][${NOANIM_ATTR}] > nav {
+    transition: none;
+  }
+  /* 7. rail 右缘 1px 边线：伪元素不占布局宽度，随宽度动画贴右缘移动。 */
+  html:not([data-windows-titlebar]):not([data-platform="darwin"]) div[role="dialog"][${SETTINGS_ATTR}] > nav::after {
+    content: '';
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: 1px;
+    background: var(--dsw-alias-border-l2, rgba(0, 0, 0, 0.08));
+  }
   /* 收起态按钮：36x36 圆钮（与主界面 rail 控件同形），只留图标居中。 */
   html:not([data-windows-titlebar]):not([data-platform="darwin"]) div[role="dialog"][${SETTINGS_ATTR}="collapsed"] > nav > div > button {
     width: 36px;
     height: 36px;
+    margin: 0 auto;
     padding: 0;
     gap: 0;
     justify-content: center;
     border-radius: 50%;
   }
   /* 收起态标签：宽度与透明度同时归零（展开时按 transition 反向动画）。 */
-  html:not([data-windows-titlebar]):not([data-platform="darwin"]) div[role="dialog"][${SETTINGS_ATTR}="collapsed"] > nav > div > button > span {
+  html:not([data-windows-titlebar]):not([data-platform="darwin"]) div[role="dialog"][${SETTINGS_ATTR}="collapsed"] > nav > div > button > span[class*="navLabel"] {
     flex: 0;
     max-width: 0;
     opacity: 0;
   }
-  /* 展开态：恢复官方 188px 完整边栏 + 图标文字。 */
+  /* 展开态：168px 浮层 rail + 图标文字（375px 屏下约占 45%，切页后自动折回）。 */
   html:not([data-windows-titlebar]):not([data-platform="darwin"]) div[role="dialog"][${SETTINGS_ATTR}="expanded"] > nav {
-    width: 188px;
+    width: 168px;
     padding: 22px 12px 0;
+    border-radius: 0 12px 12px 0;
+    box-shadow: 8px 0 24px rgba(0, 0, 0, 0.28);
   }
-  html:not([data-windows-titlebar]):not([data-platform="darwin"]) div[role="dialog"][${SETTINGS_ATTR}="expanded"] > nav > div > button > span {
+  html:not([data-windows-titlebar]):not([data-platform="darwin"]) div[role="dialog"][${SETTINGS_ATTR}="expanded"] > nav > div > button {
+    width: 100%;
+    padding: 0 8px;
+    gap: 8px;
+    justify-content: flex-start;
+    border-radius: 8px;
+  }
+  html:not([data-windows-titlebar]):not([data-platform="darwin"]) div[role="dialog"][${SETTINGS_ATTR}="expanded"] > nav > div > button > span[class*="navLabel"] {
     flex: 1;
     max-width: 200px;
     opacity: 1;
+  }
+  /* 标签动画：宽度与透明度联动（收起归零、展开滑出）。 */
+  html:not([data-windows-titlebar]):not([data-platform="darwin"]) div[role="dialog"][${SETTINGS_ATTR}] > nav > div > button > span[class*="navLabel"] {
+    transition: max-width 220ms cubic-bezier(0.2, 0.8, 0.3, 1),
+                opacity 150ms ease;
+  }
+  html:not([data-windows-titlebar]):not([data-platform="darwin"]) div[role="dialog"][${SETTINGS_ATTR}][${NOANIM_ATTR}] > nav > div > button > span[class*="navLabel"] {
+    transition: none;
   }
 }
 `
@@ -154,14 +184,56 @@ function findSettingsPanel(): HTMLElement | null {
   return nav !== null ? (nav.parentElement ?? null) : null
 }
 
+/**
+ * 手机版两列网格：把官方面板的 grid 模板重排成「左 rail / 右 header+内容」。
+ *
+ * 0.2.x 官方窄屏布局是 grid +「顶部横向页签」：
+ *   grid-template-areas: "title header" "nav nav" "options options"
+ * 想得到左侧竖条 rail，必须改模板——只压 nav 宽度会得到一条 56px 的残条
+ * （2026-12-12 猫猫截图实测）。
+ *
+ * 区域名是 CSS Modules 哈希（AnXs9G_nav 之类），不能硬编码：这里从各子元素
+ * 的运行态 grid-area 里读出来再组模板，官方换类名/换结构时只要 grid 还在
+ * 就能对上；读不到（gridArea 为 auto，说明官方已经不是这套结构）就放弃
+ * 重排，退回属性态 CSS（至少不会把面板搞坏）。
+ */
+function applyGrid(on: boolean): void {
+  const el = panel
+  if (el === null) return
+  if (!on) {
+    el.style.removeProperty('grid-template-areas')
+    el.style.removeProperty('grid-template-columns')
+    el.style.removeProperty('grid-template-rows')
+    return
+  }
+  const nav = el.querySelector<HTMLElement>(':scope > nav')
+  const header = nav?.nextElementSibling as HTMLElement | null | undefined
+  const options = header?.nextElementSibling as HTMLElement | null | undefined
+  if (nav == null || header == null || options == null) return
+  const navArea = getComputedStyle(nav).gridArea
+  const headerArea = getComputedStyle(header).gridArea
+  const optionsArea = getComputedStyle(options).gridArea
+  const named = (a: string): boolean => a !== '' && a !== 'auto' && !a.includes(' ')
+  if (!named(navArea) || !named(headerArea) || !named(optionsArea)) return
+  // header 区高度沿用官方当前值（375px 下 48px；不同版本可能不同）。
+  const headerH = Math.round(header.getBoundingClientRect().height) || 48
+  el.style.setProperty('grid-template-areas',
+    `"${navArea} ${headerArea}" "${navArea} ${optionsArea}"`, 'important')
+  // 第一列固定 56px：rail 自己绝对定位、展开时浮层覆盖，不参与列宽计算。
+  el.style.setProperty('grid-template-columns', '56px minmax(0, 1fr)', 'important')
+  el.style.setProperty('grid-template-rows', `${headerH}px minmax(0, 1fr)`, 'important')
+}
+
 /** 按当前屏宽与平台把面板状态机复位（桌面/宽屏 = 移除属性，官方原样）。 */
 function applyMode(): void {
   if (panel === null) return
   if (shouldUseSettingsMobile()) {
     panel.setAttribute(SETTINGS_ATTR, 'collapsed')
+    applyGrid(true)
   } else {
     panel.removeAttribute(SETTINGS_ATTR)
     panel.removeAttribute(NOANIM_ATTR)
+    applyGrid(false)
   }
 }
 
@@ -218,6 +290,7 @@ const panelObserver = new MutationObserver(() => {
     // 下一帧摘除标记，之后的收起/展开照常播动画。
     next.setAttribute(SETTINGS_ATTR, 'collapsed')
     next.setAttribute(NOANIM_ATTR, 'true')
+    applyGrid(true)
     requestAnimationFrame(() => { next.removeAttribute(NOANIM_ATTR) })
   } else {
     applyMode()
@@ -239,8 +312,8 @@ const panelObserver = new MutationObserver(() => {
 const tabObserver = new MutationObserver((records) => {
   if (panel === null) return
   if (!shouldUseSettingsMobile()) {
-    panel.removeAttribute(SETTINGS_ATTR)
-    panel.removeAttribute(NOANIM_ATTR)
+    // 跨断点/切到桌面：属性与内联网格一起复位，官方原样。
+    applyMode()
     return
   }
   if (panel.getAttribute(SETTINGS_ATTR) !== 'expanded') return
@@ -292,6 +365,8 @@ export function installSettingsMobile(): () => void {
 
   return (): void => {
     style.remove()
+    // 内联网格是写在面板元素上的，拆样式表不会清——热替换/卸载时一并复位。
+    applyGrid(false)
     mq.removeEventListener('change', onNarrowChange)
     panelObserver.disconnect()
     tabObserver.disconnect()
