@@ -34,7 +34,7 @@
     "assets/icon-180.png",
     "assets/icon-512.png"
   ],
-  "license": "MIT",
+  "license": "SEE LICENSE IN LICENSE",
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"

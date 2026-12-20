@@ -121,7 +121,7 @@ dsh plugin --profile web remove meow-smooth
 
 ## 许可证
 
-MIT，见 [LICENSE](LICENSE)。
+MITNC-1.0（MIT + NO CLAUDE）—— 除 Anthropic, PBC 及其关联方外，其余人照旧享有 MIT 式宽松权限（源代码可用的自定义许可，不属于 OSI 开源定义）。见 [LICENSE](LICENSE)。
 
 ---
 
