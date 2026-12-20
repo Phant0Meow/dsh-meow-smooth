@@ -127,5 +127,5 @@ MITNC-1.0（MIT + NO CLAUDE）—— 除 Anthropic, PBC 及其关联方外，其
 
 ## 致谢
 
-- [better-er](https://github.com/better-er)——运行中插话/排队发送按钮（PR #6）和 tsc 类型检查的工程化打底。手机上回车改成换行之后，运行中的插话一直没入口，这个按钮把最后一块拼图补上了，谢谢！
+感谢所有提过 PR、报过问题、给过建议的朋友们。
 
